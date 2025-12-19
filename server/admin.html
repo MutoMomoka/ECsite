@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>UI Wait Log Admin</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; padding: 16px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    input { padding: 8px; min-width: 260px; }
+    button { padding: 8px 12px; cursor: pointer; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th, td { border-bottom: 1px solid #ddd; padding: 8px; font-size: 14px; text-align: left; }
+    code { background: #f4f4f4; padding: 2px 4px; border-radius: 4px; }
+    .muted { color: #666; }
+  </style>
+</head>
+<body>
+  <h1>Admin</h1>
+
+  <div class="row">
+    <button id="reload">再読み込み</button>
+    <span class="muted">/api/admin/summary を表示しています</span>
+  </div>
+
+  <h2>Summary（ID別 / セッション別）</h2>
+  <div id="status" class="muted"></div>
+  <table>
+    <thead>
+      <tr>
+        <th>participant_id</th>
+        <th>session_id</th>
+        <th>ui</th>
+        <th>started_at</th>
+        <th>purchase</th>
+        <th>clicks</th>
+        <th>ms_to_purchase</th>
+        <th>first_route</th>
+        <th>last_route</th>
+        <th>events</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+
+  <h2>Events viewer</h2>
+  <div class="row">
+    <input id="q" placeholder="participant_id または session_id を入力" />
+    <button id="loadEvents">Events取得</button>
+  </div>
+  <pre id="events" style="white-space: pre-wrap; background:#f7f7f7; padding:12px; border-radius:8px; margin-top:8px;"></pre>
+
+  <script>
+    async function loadSummary() {
+      const status = document.getElementById("status");
+      status.textContent = "Loading...";
+      const res = await fetch("/api/admin/summary");
+      const data = await res.json();
+      status.textContent = `Rows: ${data.length}`;
+      const tbody = document.getElementById("tbody");
+      tbody.innerHTML = "";
+      for (const r of data) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><code>${r.participant_id}</code></td>
+          <td><code>${r.session_id}</code></td>
+          <td>${r.ui ?? ""}</td>
+          <td>${r.started_at ? new Date(r.started_at).toLocaleString() : ""}</td>
+          <td>${r.purchase_completed ? "✅" : ""}</td>
+          <td>${r.click_count ?? 0}</td>
+          <td>${r.ms_to_purchase ?? ""}</td>
+          <td>${r.first_route ?? ""}</td>
+          <td>${r.last_route ?? ""}</td>
+          <td><a href="#" data-session="${r.session_id}">open</a></td>
+        `;
+        tr.querySelector("a").addEventListener("click", async (e) => {
+          e.preventDefault();
+          document.getElementById("q").value = r.session_id;
+          await loadEvents();
+        });
+        tbody.appendChild(tr);
+      }
+    }
+
+    async function loadEvents() {
+      const q = document.getElementById("q").value.trim();
+      if (!q) return;
+      const res = await fetch(`/api/admin/events?q=${encodeURIComponent(q)}`);
+      const data = await res.json();
+      document.getElementById("events").textContent = JSON.stringify(data, null, 2);
+    }
+
+    document.getElementById("reload").addEventListener("click", loadSummary);
+    document.getElementById("loadEvents").addEventListener("click", loadEvents);
+
+    loadSummary();
+  </script>
+</body>
+</html>
