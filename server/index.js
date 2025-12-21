@@ -1,12 +1,18 @@
 import express from "express";
 import cors from "cors";
+import path from "path";
+import { fileURLToPath } from "url";
+
 import { initDb } from "./db.js";
 import { computeMetricsFromEvents } from "./metrics.js";
 
-const PORT = process.env.PORT ? Number(process.env.PORT) : 3001;
+const PORT = Number(process.env.PORT) || 3001;
 const DB_FILE = process.env.DB_FILE || "./logs.sqlite";
 
 const app = express();
+
+// Render などプロキシ配下での動作を安定させたい場合（任意）
+app.set("trust proxy", 1);
 
 const {
   insertEvent,
@@ -69,15 +75,10 @@ function parseConditionString(sessionCondition) {
     if (key === "ui") out.ui_type = val;
   }
 
-  // ui が入ってなくて exp1 の場合など
   if (out.ui_type === "unknown") out.ui_type = "none";
   return out;
 }
 
-/**
- * events の meta から session_condition を拾って exp/ui を決める
- * - 基本は「最後に入ってる session_condition」を採用（最新が正）
- */
 function extractConditionFromEvents(events) {
   let lastSeen = null;
 
@@ -95,7 +96,6 @@ function extractConditionFromEvents(events) {
     }
   }
 
-  // fallback：無い場合は unknown
   return parseConditionString(lastSeen);
 }
 
@@ -106,7 +106,6 @@ app.get("/health", (_, res) => res.json({ ok: true }));
 
 // =====================
 // POST /api/log
-// body: { ts, participantId, sessionId, type, route, ui, meta }
 // =====================
 app.post("/api/log", (req, res) => {
   try {
@@ -125,7 +124,6 @@ app.post("/api/log", (req, res) => {
         .json({ ok: false, error: "participantId/sessionId/type are required" });
     }
 
-    // sessions upsert（ui だけ保持している現設計のまま）
     if (type === "session_start") {
       upsertSession.run({
         session_id,
@@ -146,7 +144,6 @@ app.post("/api/log", (req, res) => {
       });
     }
 
-    // event insert
     insertEvent.run({
       ts,
       participant_id,
@@ -157,7 +154,6 @@ app.post("/api/log", (req, res) => {
       meta,
     });
 
-    // derived updates
     if (type === "click") incClick.run({ session_id, route });
     if (type === "route") updateLastRoute.run({ session_id, route });
     if (type === "purchase_complete") markPurchase.run({ session_id, ts, route });
@@ -173,8 +169,11 @@ app.post("/api/log", (req, res) => {
 // =====================
 // Admin
 // =====================
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
 app.get("/admin", (_, res) => {
-  res.sendFile(new URL("./admin.html", import.meta.url).pathname);
+  res.sendFile(path.join(__dirname, "admin.html"));
 });
 
 app.get("/api/admin/summary", (_, res) => {
@@ -193,10 +192,6 @@ app.get("/api/admin/events", (req, res) => {
   return res.json(byParticipant);
 });
 
-// =====================
-// Admin Summary v2（metrics.js 統一版）
-// ここで exp/ui_type を events の meta.session_condition から確定させる
-// =====================
 app.get("/api/admin/summary2", (_, res) => {
   const rows = getSummary.all();
 
@@ -209,25 +204,21 @@ app.get("/api/admin/summary2", (_, res) => {
         ? Math.max(0, r.ended_at - r.started_at)
         : null;
 
-    // ✅ 追加：実験条件を meta から復元
     const cond = extractConditionFromEvents(events);
 
     return {
       participant_id: r.participant_id,
       session_id: r.session_id,
 
-      // ✅ 追加：Adminで絞り込める列
       exp: cond.exp ?? "unknown",
       ui_type: cond.ui_type ?? "unknown",
 
-      // 既存互換
       ui: r.ui ?? "",
 
       started_at: r.started_at ?? null,
       ended_at: r.ended_at ?? null,
       duration_ms: durationMs,
 
-      // ===== 指標 =====
       route_count: m.route_count,
       unique_routes: m.unique_routes,
       product_views: m.product_views,
@@ -254,10 +245,6 @@ app.get("/api/admin/summary2", (_, res) => {
   res.json(out);
 });
 
-// =====================
-// CSV export（summary2 をCSVで） + フィルタ対応
-// /api/admin/export.csv?exp=baseline&ui=progress
-// =====================
 app.get("/api/admin/export.csv", (req, res) => {
   const expFilter = String(req.query.exp ?? "").trim().toLowerCase();
   const uiFilter = String(req.query.ui ?? "").trim().toLowerCase();
@@ -271,7 +258,6 @@ app.get("/api/admin/export.csv", (req, res) => {
     const durationMs =
       r.started_at && r.ended_at ? Math.max(0, r.ended_at - r.started_at) : "";
 
-    // ✅ ここが変更：route ではなく meta から復元
     const cond = extractConditionFromEvents(events);
     const exp = (cond.exp ?? "unknown").toLowerCase();
     const uiType = (cond.ui_type ?? "unknown").toLowerCase();
@@ -282,8 +268,6 @@ app.get("/api/admin/export.csv", (req, res) => {
 
       exp,
       ui_type: uiType,
-
-      // 既存互換
       ui: r.ui ?? "",
 
       started_at: r.started_at ?? "",
@@ -358,6 +342,7 @@ app.get("/api/admin/export.csv", (req, res) => {
 // Listen
 // =====================
 app.listen(PORT, "0.0.0.0", () => {
-  console.log(`Log server running on http://localhost:${PORT}`);
-  console.log(`Admin: http://localhost:${PORT}/admin`);
+  console.log(`Log server running on port ${PORT}`);
+  console.log(`Health: /health`);
+  console.log(`Admin : /admin`);
 });
