@@ -3,7 +3,6 @@ import cors from "cors";
 import { initDb } from "./db.js";
 import { computeMetricsFromEvents } from "./metrics.js";
 
-
 const PORT = process.env.PORT ? Number(process.env.PORT) : 3001;
 const DB_FILE = process.env.DB_FILE || "./logs.sqlite";
 
@@ -22,23 +21,83 @@ const {
 } = initDb(DB_FILE);
 
 // =====================
-// CORS（重要）
+// CORS
 // =====================
-// ・localhost:5173（ローカルフロント）
-// ・Netlify（https）
-// など様々なoriginから来る想定なので、開発用は origin:true でOK。
-// 今のエラーは "credentials include" 前提でブラウザがpreflightするので
-// Access-Control-Allow-Credentials: true を返す必要がある。
 const corsOptions = {
   origin: true,
   credentials: true,
 };
-
 app.use(cors(corsOptions));
-app.options("*", cors(corsOptions)); // preflight を確実に通す
+app.options("*", cors(corsOptions));
 
 // body parse
 app.use(express.json({ limit: "1mb" }));
+
+// =====================
+// helpers
+// =====================
+function safeJsonParse(s) {
+  try {
+    return JSON.parse(s);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * meta.session_condition 例:
+ * "study=exp1;trial=0;exp=fast;ui=none"
+ */
+function parseConditionString(sessionCondition) {
+  const out = { study: "unknown", trial: null, exp: "unknown", ui_type: "unknown" };
+  if (!sessionCondition) return out;
+
+  const parts = String(sessionCondition).split(";");
+  for (const p of parts) {
+    const [k, v] = p.split("=");
+    if (!k) continue;
+    const key = k.trim();
+    const val = (v ?? "").trim();
+    if (!val) continue;
+
+    if (key === "study") out.study = val;
+    if (key === "trial") {
+      const n = Number(val);
+      out.trial = Number.isFinite(n) ? n : out.trial;
+    }
+    if (key === "exp") out.exp = val;
+    if (key === "ui") out.ui_type = val;
+  }
+
+  // ui が入ってなくて exp1 の場合など
+  if (out.ui_type === "unknown") out.ui_type = "none";
+  return out;
+}
+
+/**
+ * events の meta から session_condition を拾って exp/ui を決める
+ * - 基本は「最後に入ってる session_condition」を採用（最新が正）
+ */
+function extractConditionFromEvents(events) {
+  let lastSeen = null;
+
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (!e) continue;
+
+    const metaObj =
+      typeof e.meta === "string" ? safeJsonParse(e.meta) : e.meta ?? null;
+
+    const sc = metaObj?.session_condition;
+    if (sc) {
+      lastSeen = sc;
+      break;
+    }
+  }
+
+  // fallback：無い場合は unknown
+  return parseConditionString(lastSeen);
+}
 
 // =====================
 // Health
@@ -66,7 +125,7 @@ app.post("/api/log", (req, res) => {
         .json({ ok: false, error: "participantId/sessionId/type are required" });
     }
 
-    // sessions upsert
+    // sessions upsert（ui だけ保持している現設計のまま）
     if (type === "session_start") {
       upsertSession.run({
         session_id,
@@ -127,25 +186,22 @@ app.get("/api/admin/events", (req, res) => {
   const q = String(req.query.q || "").trim();
   if (!q) return res.json([]);
 
-  // session_id として一致するならセッション優先
   const bySession = getEventsBySession.all(q);
   if (bySession.length) return res.json(bySession);
 
-  // なければ participant_id
   const byParticipant = getEventsByParticipant.all(q);
   return res.json(byParticipant);
 });
 
 // =====================
 // Admin Summary v2（metrics.js 統一版）
+// ここで exp/ui_type を events の meta.session_condition から確定させる
 // =====================
 app.get("/api/admin/summary2", (_, res) => {
-  const rows = getSummary.all(); // sessions 500件
+  const rows = getSummary.all();
 
   const out = rows.map((r) => {
     const events = getEventsBySession.all(r.session_id);
-
-    // ★ metrics.js にすべて委譲
     const m = computeMetricsFromEvents(events);
 
     const durationMs =
@@ -153,15 +209,25 @@ app.get("/api/admin/summary2", (_, res) => {
         ? Math.max(0, r.ended_at - r.started_at)
         : null;
 
+    // ✅ 追加：実験条件を meta から復元
+    const cond = extractConditionFromEvents(events);
+
     return {
       participant_id: r.participant_id,
       session_id: r.session_id,
+
+      // ✅ 追加：Adminで絞り込める列
+      exp: cond.exp ?? "unknown",
+      ui_type: cond.ui_type ?? "unknown",
+
+      // 既存互換
       ui: r.ui ?? "",
+
       started_at: r.started_at ?? null,
       ended_at: r.ended_at ?? null,
       duration_ms: durationMs,
 
-      // ===== 指標（CSVと完全一致）=====
+      // ===== 指標 =====
       route_count: m.route_count,
       unique_routes: m.unique_routes,
       product_views: m.product_views,
@@ -180,7 +246,6 @@ app.get("/api/admin/summary2", (_, res) => {
       outcome: m.outcome,
       dropout_page_type: m.dropout_page_type,
 
-      // ===== 補助 =====
       first_route: r.first_route ?? "",
       last_route: r.last_route ?? "",
     };
@@ -191,37 +256,14 @@ app.get("/api/admin/summary2", (_, res) => {
 
 // =====================
 // CSV export（summary2 をCSVで） + フィルタ対応
-// /api/admin/export.csv?exp=baseline&ui=progress みたいに絞れる
+// /api/admin/export.csv?exp=baseline&ui=progress
 // =====================
 app.get("/api/admin/export.csv", (req, res) => {
-  const expFilter = String(req.query.exp ?? "").trim().toLowerCase(); // baseline/fast/slow
-  const uiFilter = String(req.query.ui ?? "").trim().toLowerCase();   // progress/spinner/text...
-
-  // route から exp/ui を推定（例: "/?exp=baseline&ui=progress"）
-  function parseConditionFromRoute(route) {
-    const out = { exp: "unknown", uiType: "unknown" };
-    if (!route) return out;
-
-    const s = String(route);
-    const qIndex = s.indexOf("?");
-    if (qIndex === -1) return out;
-
-    const qs = s.slice(qIndex + 1);
-    const sp = new URLSearchParams(qs);
-
-    const exp = (sp.get("exp") ?? "").trim().toLowerCase();
-    const ui = (sp.get("ui") ?? "").trim().toLowerCase();
-
-    if (exp) out.exp = exp;
-    if (ui) out.uiType = ui;
-    if (!ui) out.uiType = "none"; // uiが無いケースを区別したい場合
-
-    return out;
-  }
+  const expFilter = String(req.query.exp ?? "").trim().toLowerCase();
+  const uiFilter = String(req.query.ui ?? "").trim().toLowerCase();
 
   const rows = getSummary.all();
 
-  // まず sessions それぞれを1行に整形（あなたの現状の計算を維持）
   let list = rows.map((r) => {
     const events = getEventsBySession.all(r.session_id);
     const m = computeMetricsFromEvents(events);
@@ -229,21 +271,19 @@ app.get("/api/admin/export.csv", (req, res) => {
     const durationMs =
       r.started_at && r.ended_at ? Math.max(0, r.ended_at - r.started_at) : "";
 
-    // exp/ui は first_route から推定（無ければ last_route）
-    const condA = parseConditionFromRoute(r.first_route);
-    const condB = parseConditionFromRoute(r.last_route);
-    const exp = condA.exp !== "unknown" ? condA.exp : condB.exp;
-    const uiType = condA.uiType !== "unknown" ? condA.uiType : condB.uiType;
+    // ✅ ここが変更：route ではなく meta から復元
+    const cond = extractConditionFromEvents(events);
+    const exp = (cond.exp ?? "unknown").toLowerCase();
+    const uiType = (cond.ui_type ?? "unknown").toLowerCase();
 
     return {
       participant_id: r.participant_id,
       session_id: r.session_id,
 
-      // ★追加：CSVで後から集計しやすいように列として持たせる
-      exp: exp ?? "unknown",
-      ui_type: uiType ?? "unknown",
+      exp,
+      ui_type: uiType,
 
-      // 既存（互換のため残す）
+      // 既存互換
       ui: r.ui ?? "",
 
       started_at: r.started_at ?? "",
@@ -271,15 +311,9 @@ app.get("/api/admin/export.csv", (req, res) => {
     };
   });
 
-  // ✅ ここが追加：クエリで絞り込み
-  if (expFilter) {
-    list = list.filter((row) => String(row.exp).toLowerCase() === expFilter);
-  }
-  if (uiFilter) {
-    list = list.filter((row) => String(row.ui_type).toLowerCase() === uiFilter);
-  }
+  if (expFilter) list = list.filter((row) => String(row.exp) === expFilter);
+  if (uiFilter) list = list.filter((row) => String(row.ui_type) === uiFilter);
 
-  // ✅ 列順を固定（exp/ui_type を追加）
   const columns = [
     "participant_id",
     "session_id",
@@ -319,7 +353,6 @@ app.get("/api/admin/export.csv", (req, res) => {
   res.setHeader("Content-Disposition", 'attachment; filename="summary.csv"');
   res.send(csv);
 });
-
 
 // =====================
 // Listen

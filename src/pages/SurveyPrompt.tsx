@@ -11,10 +11,21 @@ export default function SurveyPrompt() {
   const pid = localStorage.getItem('participant_id') ?? ''
   const study = getStudy() // 'exp1' | 'exp2' | null
   const trialIndex = getTrialIndex() // 0-based
-  const seq = getSeqList()
+  const seq = getSeqList() // 例: ['spinner','progress','text','progress-text']
   const totalRounds = seq.length
 
-  // Roundを開いたかどうか：study + trial ごとに別キーにする
+  const canUse = Boolean(study && totalRounds > 0)
+
+  // ✅ 「今のサンプルtoken」を取得（これがアンケート対応キー）
+  const currentToken = useMemo(() => {
+    if (!canUse) return null
+    return seq[trialIndex] ?? null
+  }, [canUse, seq, trialIndex])
+
+  // ✅ 最終Roundか？
+  const isLastRound = canUse && trialIndex === totalRounds - 1
+
+  // ✅ Roundを開いたかどうか：study + trial ごとに別キーにする（今のままでOK）
   const openedKey = useMemo(() => {
     const s = study ?? 'unknown'
     return `survey_opened_${s}_${trialIndex}`
@@ -27,19 +38,23 @@ export default function SurveyPrompt() {
   }, [openedKey])
 
   const roundLabel = trialIndex + 1
-  const canUse = Boolean(study && totalRounds > 0)
 
   const openCurrentRoundSurvey = () => {
     if (!canUse) return alert('実験情報（study/seq）が見つかりません。入口リンクから開始してください。')
     if (!pid) return alert('実験IDが取得できません')
+    if (!currentToken) return alert('このRoundの条件(token)が取得できません')
 
-    const base = SURVEYS[study!].rounds[trialIndex]
-    if (!base) return alert('このRoundのアンケートURLが設定されていません')
+    const base = SURVEYS[study!].byToken[currentToken]
+    if (!base) {
+      return alert(`この条件(${currentToken})のアンケートURLが設定されていません`)
+    }
 
     const url = injectPidToGoogleForm(base, pid)
     console.log('[pid]', pid)
+    console.log('[survey token]', currentToken)
     console.log('[survey base]', base)
     console.log('[survey url]', url)
+
     openInNewTab(url)
 
     localStorage.setItem(openedKey, '1')
@@ -53,7 +68,7 @@ export default function SurveyPrompt() {
     // 次のRoundへ
     bumpTrialIndex()
 
-    // 次の試行へ戻す（あなたのStart/Homeの設計に合わせて '/' でOK）
+    // 次の試行へ戻す
     navigate('/', { replace: true })
   }
 
@@ -66,14 +81,10 @@ export default function SurveyPrompt() {
     alert('最終アンケートを開きました。回答後、このタブを閉じてください。')
   }
 
-  // 最終Roundか？
-  const isLastRound = canUse && trialIndex === totalRounds - 1
-
   return (
     <div className="mx-auto max-w-lg px-4 py-16 text-center space-y-6">
       <h1 className="text-xl font-bold text-slate-900">ご利用いただきありがとうございます！</h1>
 
-      {/* ✅ 最終Roundのときだけ「2つアンケート」強調を出す */}
       {isLastRound && (
         <p className="text-lg font-bold">
           <span className="text-red-600">２つ</span>アンケートに答えてください
@@ -85,7 +96,7 @@ export default function SurveyPrompt() {
         続いてアンケートへのご協力をお願いします。
       </p>
 
-      {/* 1つ目：そのRoundのアンケート（全Round共通） */}
+      {/* 1つ目：そのサンプル(token)に対応するアンケート */}
       <button
         type="button"
         onClick={openCurrentRoundSurvey}
@@ -94,7 +105,7 @@ export default function SurveyPrompt() {
         （{roundLabel}つ目の）アンケートに回答する
       </button>
 
-      {/* ✅ 2つ目：最終RoundのときだけFinalアンケートを出す（青） */}
+      {/* 2つ目：最終Roundだけ Final を出す */}
       {isLastRound ? (
         <button
           type="button"
@@ -109,7 +120,6 @@ export default function SurveyPrompt() {
           最後のアンケートに答える
         </button>
       ) : (
-        // 最終Round以外：従来通り「次へ」
         <button
           type="button"
           onClick={goNext}
@@ -131,6 +141,13 @@ export default function SurveyPrompt() {
       {!canUse && (
         <p className="text-xs text-red-600">
           ※ study/seq が見つかりません。必ず「順序リンク」から開始してください。
+        </p>
+      )}
+
+      {/* デバッグ表示（必要なければ消してOK） */}
+      {canUse && (
+        <p className="text-[11px] text-slate-400">
+          token: <code>{currentToken ?? '-'}</code> / trialIndex: <code>{trialIndex}</code>
         </p>
       )}
     </div>

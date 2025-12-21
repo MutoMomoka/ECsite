@@ -12,6 +12,10 @@ const KEY_LAST_TRIAL_SEEN = 'session_last_trial_seen'
 const KEY_EXP_MODE = 'experiment_expMode'
 const KEY_UI_TYPE = 'experiment_uiType'
 
+// ✅ ExperimentInit が保存している前提のキー（なければここで補完する）
+const KEY_STUDY = 'experiment_study'
+const KEY_SEQ = 'experiment_seq'
+
 // ✅ 任意: StartPage などから上書き設定できるように（互換用）
 const KEY_LOG_SERVER_URL = 'log_server_url_override' // 例: "http://localhost:3001"
 const KEY_PID_OVERRIDE = 'participant_id_override'
@@ -29,37 +33,73 @@ function now() {
 }
 
 function getPid() {
-  // ✅ 既存運用 participant_id を尊重しつつ、上書きも許可
   const override = localStorage.getItem(KEY_PID_OVERRIDE)
   if (override && override.trim()) return override.trim()
   return localStorage.getItem('participant_id') ?? ''
 }
 
+function isExpMode(x: any) {
+  return x === 'baseline' || x === 'fast' || x === 'slow'
+}
+function isUiType(x: any) {
+  return x === 'none' || x === 'progress' || x === 'spinner' || x === 'text' || x === 'progress-text'
+}
+
 function getExpMode() {
-  return sessionStorage.getItem(KEY_EXP_MODE) ?? 'baseline'
+  const v = sessionStorage.getItem(KEY_EXP_MODE)
+  return isExpMode(v) ? v : 'baseline'
 }
 function getUiType() {
-  return sessionStorage.getItem(KEY_UI_TYPE) ?? 'none'
+  const v = sessionStorage.getItem(KEY_UI_TYPE)
+  return isUiType(v) ? v : 'none'
+}
+
+/**
+ * ✅ route（/path?query）から study/seq を読み取って sessionStorage を補完する
+ * - ExperimentInit より logger が先に走っても、ここで復元できるようにする
+ */
+function syncStudySeqFromRoute(route: string) {
+  const qIndex = route.indexOf('?')
+  if (qIndex === -1) return
+
+  const search = route.slice(qIndex + 1)
+  const params = new URLSearchParams(search)
+
+  const study = params.get('study')
+  const seq = params.get('seq')
+
+  // 既に入っているなら触らない（上書きしない）
+  if (study && !sessionStorage.getItem(KEY_STUDY)) {
+    sessionStorage.setItem(KEY_STUDY, study)
+  }
+  if (seq && !sessionStorage.getItem(KEY_SEQ)) {
+    sessionStorage.setItem(KEY_SEQ, seq)
+  }
 }
 
 /**
  * ✅ trial に応じて「今この瞬間の条件(exp/ui)」を sessionStorage に同期する
- * - exp1: token = baseline/fast/slow -> expMode に反映、uiType=none
- * - exp2: token = progress/... -> uiType に反映、expMode=baseline
+ * - ここが study/seq に依存してるので、先に route から補完するのがポイント
  */
-function syncConditionStorageFromExperiment() {
+function syncConditionStorageFromExperiment(route: string) {
+  // ✅ まず route から study/seq を補完（これで getStudy() が null になりにくい）
+  syncStudySeqFromRoute(route)
+
   const study = getStudy()
   const token = getCurrentConditionToken()
   if (!study || !token) return
 
   if (study === 'exp1') {
-    sessionStorage.setItem(KEY_EXP_MODE, token) // baseline/fast/slow
+    const nextExp = isExpMode(token) ? token : 'baseline'
+    sessionStorage.setItem(KEY_EXP_MODE, nextExp)
     sessionStorage.setItem(KEY_UI_TYPE, 'none')
     return
   }
+
   if (study === 'exp2') {
+    const nextUi = isUiType(token) ? token : 'none'
     sessionStorage.setItem(KEY_EXP_MODE, 'baseline')
-    sessionStorage.setItem(KEY_UI_TYPE, token) // progress/text/spinner/progress-text/...
+    sessionStorage.setItem(KEY_UI_TYPE, nextUi)
   }
 }
 
@@ -77,8 +117,8 @@ function buildSessionCondition() {
 /**
  * ✅ trial が変わったら「新しい session_id」を切る（＝Adminで別行になる）
  */
-function ensureSessionBoundary() {
-  syncConditionStorageFromExperiment()
+function ensureSessionBoundary(route: string) {
+  syncConditionStorageFromExperiment(route)
 
   const currentTrial = getTrialIndex()
   const lastTrialRaw = sessionStorage.getItem(KEY_LAST_TRIAL_SEEN)
@@ -94,7 +134,7 @@ function ensureSessionBoundary() {
 
   if (shouldStartNew) {
     sessionStorage.setItem(KEY_SESSION_ID, `s-${uuid()}`)
-    sessionStorage.setItem(KEY_SESSION_STARTED_ONCE, '') // 未開始に戻す
+    sessionStorage.setItem(KEY_SESSION_STARTED_ONCE, '')
     sessionStorage.setItem(KEY_EXP_STARTED_AT, String(now()))
     sessionStorage.setItem(KEY_SESSION_CONDITION, cond)
     sessionStorage.setItem(KEY_LAST_TRIAL_SEEN, String(currentTrial))
@@ -106,15 +146,13 @@ function ensureSessionBoundary() {
 
 /**
  * ✅ 送信先
- * - 基本は Vite proxy 経由で "/api/log"
- * - ただし StartPage の configure などで "http://localhost:3001" を入れた場合は直叩きも可能
  */
 function resolveEndpoint(path: string) {
   const base = localStorage.getItem(KEY_LOG_SERVER_URL)
   if (base && base.trim()) {
     return `${base.replace(/\/+$/, '')}${path}`
   }
-  return path // proxy 前提
+  return path
 }
 
 async function postLog(payload: {
@@ -130,15 +168,14 @@ async function postLog(payload: {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    // CORSでもproxyでも動くように（credentials不要なら省略でOK）
     credentials: 'include',
-    body: JSON.stringify(payload)
+    body: JSON.stringify(payload),
   })
   if (!res.ok) throw new Error(`POST ${url} failed: ${res.status}`)
 }
 
 function basePayload(type: string, route: string, meta?: AnyObj) {
-  ensureSessionBoundary()
+  ensureSessionBoundary(route)
 
   return {
     ts: now(),
@@ -146,21 +183,16 @@ function basePayload(type: string, route: string, meta?: AnyObj) {
     sessionId: sessionStorage.getItem(KEY_SESSION_ID) ?? '',
     type,
     route: route || null,
-    ui: getUiType(), // Express 側の sessions.ui に入りやすい
+    ui: getUiType(),
     meta: {
       session_condition: sessionStorage.getItem(KEY_SESSION_CONDITION),
       exp_started_at: Number(sessionStorage.getItem(KEY_EXP_STARTED_AT) ?? now()),
-      ...((meta ?? {}) as AnyObj)
-    }
+      ...((meta ?? {}) as AnyObj),
+    },
   }
 }
 
 export const logger = {
-  /**
-   * ✅ 互換: StartPage.tsx が呼んでいる想定
-   * - participantId を上書きしたい場合に使える
-   * - serverUrl を入れると proxy を介さず直接叩く（任意）
-   */
   configure(opts: { participantId?: string; serverUrl?: string }) {
     if (opts.participantId && opts.participantId.trim()) {
       localStorage.setItem(KEY_PID_OVERRIDE, opts.participantId.trim())
@@ -170,11 +202,9 @@ export const logger = {
     }
   },
 
-  /**
-   * ✅ 1セッションにつき1回だけ start を送る
-   */
   async sessionStartOnce(route: string) {
-    ensureSessionBoundary()
+    // ✅ ここでも boundary 確定（study/seq 補完も走る）
+    ensureSessionBoundary(route)
 
     const startedForThisSession =
       sessionStorage.getItem(KEY_SESSION_STARTED_ONCE) === sessionStorage.getItem(KEY_SESSION_ID)
@@ -199,10 +229,6 @@ export const logger = {
     }
   },
 
-  /**
-   * ✅ Express(index.js) が "route" を見て updateLastRoute してるので "route" に統一
-   * （あなたの App.tsx では routeChange を呼んでいるので互換で残す）
-   */
   async routeChange(route: string) {
     try {
       await postLog(basePayload('route', route))
@@ -227,15 +253,11 @@ export const logger = {
     }
   },
 
-  /**
-   * ✅ 互換: Complete.tsx が purchaseComplete を呼んでる想定
-   * Express側は type === "purchase_complete" を見て markPurchase するので合わせる
-   */
   async purchaseComplete(route: string, data?: AnyObj) {
     try {
       await postLog(basePayload('purchase_complete', route, data ?? {}))
     } catch (e) {
       console.warn('[logger] purchaseComplete failed', e)
     }
-  }
+  },
 }

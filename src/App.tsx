@@ -1,5 +1,5 @@
 // src/App.tsx
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import Header from './components/Header'
 import Footer from './components/Footer'
 import { Routes, Route, useLocation } from 'react-router-dom'
@@ -10,11 +10,15 @@ import { TransitionProvider } from './context/TransitionContext'
 // logger
 import { logger } from './logger'
 
-// ✅ participant_id 生成（あなたの既存運用を維持）
+// ✅ participant_id 生成
 import { getOrCreatePid } from './utils/participant'
 
 // ✅ init（順序リンクの study/seq を拾う）
 import ExperimentInit from './components/ExperimentInit'
+
+// ✅ 条件確定（exp/ui を sessionStorage に反映）
+// これを App 直下で呼ぶことで「初回ログ前に条件が入る」確率を最大化する
+import { useExperimentParams } from './hooks/useExperimentParams'
 
 // pages
 import StartPage from './pages/StartPage'
@@ -39,18 +43,61 @@ import DelayedLayout from './layouts/DelayedLayout'
 
 /* =========================
    ルート遷移ログ
+   - ✅ 初回ログを「条件が揃ってから」送る（unknown確定を防ぐ）
 ========================= */
 function RouteLogger() {
   const loc = useLocation()
 
+  // ✅ 条件をAppで確定させておく（値は使わなくてもOK）
+  useExperimentParams()
+
+  const didStartRef = useRef(false)
+
   useEffect(() => {
     const route = loc.pathname + loc.search
 
-    // ✅ 最優先：開始ログを「1セッションにつき1回だけ」保証
-    logger.sessionStartOnce(route)
+    // 「条件が揃ったらログを送る」ための待ち
+    // - session_condition が無い瞬間に sessionStartOnce が走ると unknown で固定されがち
+    const waitForConditionThenLog = () => {
+      const condition = sessionStorage.getItem('session_condition')
+      const expMode = sessionStorage.getItem('experiment_expMode')
+      const uiType = sessionStorage.getItem('experiment_uiType')
 
-    // ✅ その後：通常のルート遷移ログ
-    logger.routeChange(route)
+      const ready =
+        typeof condition === 'string' &&
+        condition.length > 0 &&
+        typeof expMode === 'string' &&
+        expMode.length > 0 &&
+        typeof uiType === 'string' &&
+        uiType.length > 0
+
+      if (!ready) return false
+
+      // ✅ 最優先：開始ログを「1セッションにつき1回だけ」保証
+      // ※ logger 内でも once してる想定だが、ここでも二重にガードしておく
+      if (!didStartRef.current) {
+        didStartRef.current = true
+        logger.sessionStartOnce(route)
+      }
+
+      // ✅ その後：通常のルート遷移ログ
+      logger.routeChange(route)
+      return true
+    }
+
+    // まず即時に試す
+    if (waitForConditionThenLog()) return
+
+    // ダメなら短いリトライ（最大 1秒程度）
+    let tries = 0
+    const timer = window.setInterval(() => {
+      tries += 1
+      if (waitForConditionThenLog() || tries >= 20) {
+        window.clearInterval(timer)
+      }
+    }, 50)
+
+    return () => window.clearInterval(timer)
   }, [loc.pathname, loc.search])
 
   useEffect(() => {
@@ -83,7 +130,7 @@ function ClickLogger() {
         className: (el as any).className || undefined,
         text: (el.textContent || '').trim().slice(0, 80) || undefined,
         dataLog: el.getAttribute('data-log') || undefined,
-        href: (el as HTMLAnchorElement).href || undefined
+        href: (el as HTMLAnchorElement).href || undefined,
       })
     }
 
@@ -98,7 +145,7 @@ function ClickLogger() {
    App 本体
 ========================= */
 export default function App() {
-  // ✅ 初回マウント時に participant_id を必ず生成（既存のまま）
+  // ✅ 初回マウント時に participant_id を必ず生成
   useEffect(() => {
     const pid = getOrCreatePid()
     console.log('[participant_id]', pid)
@@ -108,10 +155,10 @@ export default function App() {
     <CartProvider>
       <TransitionProvider>
         <div className="min-h-screen bg-slate-100 flex flex-col">
-          {/* ✅ study/seq を URL から拾って sessionStorage に保存（最初に実行させる） */}
+          {/* ✅ study/seq を URL から拾って sessionStorage に保存 */}
           <ExperimentInit />
 
-          {/* ✅ ログ */}
+          {/* ✅ ログ（条件が揃ってから開始ログを送るようにしている） */}
           <RouteLogger />
           <ClickLogger />
 
@@ -120,10 +167,8 @@ export default function App() {
           <main className="flex-1">
             <div className="container mx-auto px-4 py-8">
               <Routes>
-                {/* ✅ /start はレイアウト外（待たせない） */}
                 <Route path="/start" element={<StartPage />} />
 
-                {/* ✅ 既存レイアウト */}
                 <Route element={<DelayedLayout />}>
                   <Route path="/" element={<Home />} />
                   <Route path="/products" element={<ProductList />} />
