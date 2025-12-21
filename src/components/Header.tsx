@@ -12,6 +12,8 @@ import productsIcon from '../assets/icons/products.svg'
 import cartIcon from '../assets/icons/cart.svg'
 import searchIcon from '../assets/icons/search.svg'
 
+import { logger } from '../logger'
+
 export default function Header() {
   const navigate = useDelayedNavigate()
   const [keyword, setKeyword] = useState('')
@@ -21,6 +23,21 @@ export default function Header() {
     const qty = typeof item.quantity === 'number' ? item.quantity : 1
     return sum + qty
   }, 0)
+
+  const handleLeave = () => {
+    const route = location.pathname + location.search
+
+    try {
+      // 押下をクリックログとして残す（任意だが有用）
+      logger.click(route, { action: 'leave_button' })
+
+      // セッション終端（離脱判定に使う）
+      logger.sessionEnd(route)
+    } catch {}
+
+    // アンケート導線へ
+    navigate('/survey')
+  }
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -67,6 +84,15 @@ export default function Header() {
             )}
           </div>
         </form>
+
+        {/* ★検索バーとアイコンの間：サイトを離れる */}
+        <button
+          type="button"
+          onClick={handleLeave}
+          className="shrink-0 text-sm px-3 py-2 rounded-md border border-slate-200 hover:bg-slate-50"
+        >
+          サイトを離れる
+        </button>
 
         {/* 右側ナビ */}
         <nav className="flex items-center gap-4 ml-auto">

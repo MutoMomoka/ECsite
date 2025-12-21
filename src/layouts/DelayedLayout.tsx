@@ -12,16 +12,13 @@ export default function DelayedLayout() {
     <div className="relative min-h-screen">
       {isTransitioning && (
         <>
-          {/* 白レイヤー：Aの上に固定で被せる */}
           <div className="fixed inset-0 bg-white/70 backdrop-blur-[1px] z-50" />
-
-          {/* UI条件のみ表示（noneは絶対に出さない） */}
           {uiType !== 'none' && (
             <div className="fixed inset-0 z-[60] flex items-center justify-center">
               <LoadingUI
                 type={uiType}
                 progress={progress}
-                totalMs={delayMs} // 固定「あと◯秒」表示用
+                totalMs={delayMs}
                 message="画面の準備をしています..."
               />
             </div>

@@ -8,36 +8,126 @@
     body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; padding: 16px; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     input { padding: 8px; min-width: 260px; }
-    button { padding: 8px 12px; cursor: pointer; }
+    button { padding: 8px 12px; cursor: pointer; border: 1px solid #ccc; background: #fff; border-radius: 8px; }
+    button.primary { background: #111827; color: #fff; border-color: #111827; }
+    button.pill { border-radius: 999px; padding: 6px 10px; font-size: 13px; }
+    button.pill.active { background:#2563eb; border-color:#2563eb; color:#fff; }
     table { width: 100%; border-collapse: collapse; margin-top: 12px; }
-    th, td { border-bottom: 1px solid #ddd; padding: 8px; font-size: 14px; text-align: left; }
+    th, td { border-bottom: 1px solid #ddd; padding: 8px; font-size: 14px; text-align: left; vertical-align: top; }
     code { background: #f4f4f4; padding: 2px 4px; border-radius: 4px; }
     .muted { color: #666; }
+    .small { font-size: 12px; }
+    .spacer { height: 8px; }
+    a { color:#2563eb; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .panel { background:#fafafa; border:1px solid #eee; border-radius:12px; padding:12px; }
+
+    /* ===== badge ===== */
+    .badge { display:inline-flex; align-items:center; gap:6px; padding:2px 10px; border-radius:999px; font-size:12px; border:1px solid #ddd; white-space:nowrap; }
+    .badge-dot { width:8px; height:8px; border-radius:999px; background:#9ca3af; }
+
+    /* exp colors */
+    .exp-baseline { background:#eef2ff; border-color:#c7d2fe; color:#1e3a8a; }
+    .exp-baseline .badge-dot { background:#3b82f6; }
+    .exp-fast { background:#ecfdf5; border-color:#bbf7d0; color:#065f46; }
+    .exp-fast .badge-dot { background:#22c55e; }
+    .exp-slow { background:#fff7ed; border-color:#fed7aa; color:#9a3412; }
+    .exp-slow .badge-dot { background:#f97316; }
+    .exp-unknown { background:#f3f4f6; border-color:#e5e7eb; color:#374151; }
+    .exp-unknown .badge-dot { background:#9ca3af; }
+
+    /* ui colors */
+    .ui-progress { background:#eef2ff; border-color:#c7d2fe; color:#1e3a8a; }
+    .ui-progress .badge-dot { background:#6366f1; }
+    .ui-progress-text { background:#eff6ff; border-color:#bfdbfe; color:#1e40af; }
+    .ui-progress-text .badge-dot { background:#3b82f6; }
+    .ui-spinner { background:#fdf2f8; border-color:#fbcfe8; color:#9d174d; }
+    .ui-spinner .badge-dot { background:#ec4899; }
+    .ui-text { background:#f0fdf4; border-color:#bbf7d0; color:#166534; }
+    .ui-text .badge-dot { background:#22c55e; }
+    .ui-none { background:#f3f4f6; border-color:#e5e7eb; color:#374151; }
+    .ui-none .badge-dot { background:#9ca3af; }
+    .ui-unknown { background:#f3f4f6; border-color:#e5e7eb; color:#374151; }
+    .ui-unknown .badge-dot { background:#9ca3af; }
+
+    /* outcome badge */
+    .outcome-ok { background:#e7f7ec; border-color:#bfe7c9; }
+    .outcome-ng { background:#fdecec; border-color:#f5c2c7; }
+
+    /* sticky header (便利) */
+    thead th { position: sticky; top: 0; background: #fff; z-index: 1; }
+
+    /* small helper */
+    .cond-wrap { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
   </style>
 </head>
 <body>
   <h1>Admin</h1>
 
   <div class="row">
-    <button id="reload">再読み込み</button>
-    <span class="muted">/api/admin/summary を表示しています</span>
+    <button id="reload" class="primary">再読み込み</button>
+    <span class="muted">/api/admin/summary2（events から指標算出）を表示しています</span>
   </div>
 
+  <div class="spacer"></div>
+
   <h2>Summary（ID別 / セッション別）</h2>
-  <div id="status" class="muted"></div>
+
+  <!-- フィルタUI -->
+  <div class="panel">
+    <div class="row">
+      <strong>表示切り替え：</strong>
+      <span class="muted small">ボタンで行を絞り込みます（分析でExcel整理しやすくする用）</span>
+    </div>
+
+    <div class="spacer"></div>
+
+    <!-- 1段目：exp（fast/slow/baseline） -->
+    <div class="row" id="expTabs"></div>
+
+    <div class="spacer"></div>
+
+    <!-- 2段目：ui（progress/spinner/text...） -->
+    <div class="row" id="uiTabs"></div>
+
+    <div class="spacer"></div>
+
+    <div class="row">
+      <div id="status" class="muted"></div>
+      <span class="muted small">／</span>
+      <a id="csvLink" href="/api/admin/export.csv" target="_blank">CSV export（現在の条件で）</a>
+      <span class="muted small" id="csvHint"></span>
+    </div>
+  </div>
+
   <table>
     <thead>
       <tr>
-        <th>participant_id</th>
-        <th>session_id</th>
-        <th>ui</th>
-        <th>started_at</th>
-        <th>purchase</th>
-        <th>clicks</th>
-        <th>ms_to_purchase</th>
-        <th>first_route</th>
-        <th>last_route</th>
-        <th>events</th>
+        <th>被験者ID</th>
+        <th>セッションID</th>
+        <th>条件</th>
+        <th>開始</th>
+        <th>終了</th>
+        <th>滞在(ms)</th>
+        <th>結果</th>
+
+        <th>遷移数</th>
+        <th>ユニーク遷移</th>
+        <th>商品閲覧数</th>
+
+        <th>戻り回数</th>
+        <th>行ったり来たり</th>
+        <th>迷いスコア</th>
+
+        <th>効率</th>
+        <th>直線購入</th>
+
+        <th>購入点数</th>
+        <th>離脱ページ種別</th>
+
+        <th>最初の画面</th>
+        <th>最後の画面</th>
+        <th>イベント</th>
       </tr>
     </thead>
     <tbody id="tbody"></tbody>
@@ -47,39 +137,239 @@
   <div class="row">
     <input id="q" placeholder="participant_id または session_id を入力" />
     <button id="loadEvents">Events取得</button>
+    <span class="muted small">※ open を押すと session_id が自動入力されます</span>
   </div>
   <pre id="events" style="white-space: pre-wrap; background:#f7f7f7; padding:12px; border-radius:8px; margin-top:8px;"></pre>
 
   <script>
-    async function loadSummary() {
-      const status = document.getElementById("status");
-      status.textContent = "Loading...";
-      const res = await fetch("/api/admin/summary");
-      const data = await res.json();
-      status.textContent = `Rows: ${data.length}`;
+    // 取得した全行を保持
+    let allRows = [];
+
+    // 選択中フィルタ
+    let activeExp = "ALL"; // baseline/fast/slow/ALL
+    let activeUi = "ALL";  // progress/progress-text/spinner/text/none/ALL
+
+    // exp/ui の候補（表示用）
+    const EXP_CANDIDATES = ["ALL", "baseline", "fast", "slow", "unknown"];
+    const UI_CANDIDATES = ["ALL", "progress", "progress-text", "spinner", "text", "none", "unknown"];
+
+    function normalize(v) {
+      return String(v ?? "").trim().toLowerCase();
+    }
+
+    function safeUrlSearchParams(maybePathOrUrl) {
+      // "/?exp=baseline&ui=progress" でも "https://....?exp=..." でも拾えるようにする
+      const s = String(maybePathOrUrl ?? "");
+      const idx = s.indexOf("?");
+      if (idx === -1) return null;
+      const qs = s.slice(idx + 1);
+      try { return new URLSearchParams(qs); } catch { return null; }
+    }
+
+    function inferFromRoutes(row) {
+      // first_route / last_route に ?exp=...&ui=... が入っていればそこから推定
+      const candidates = [row.first_route, row.last_route, row.route, row.opened_at].filter(Boolean);
+      for (const c of candidates) {
+        const sp = safeUrlSearchParams(c);
+        if (!sp) continue;
+        const exp = normalize(sp.get("exp") || "");
+        const ui  = normalize(sp.get("ui") || "");
+        if (exp || ui) return { exp: exp || "unknown", ui: ui || "none" };
+      }
+      return { exp: "unknown", ui: "unknown" };
+    }
+
+    // row から exp を推定
+    function getExp(row) {
+      // 1) サーバ側が exp を返してくれるなら最優先
+      const direct = normalize(row.exp ?? row.expMode ?? row.exp_mode);
+      if (["baseline","fast","slow"].includes(direct)) return direct;
+
+      // 2) ルートのクエリから推定（unknown改善の本丸）
+      const byRoute = inferFromRoutes(row).exp;
+      if (["baseline","fast","slow"].includes(byRoute)) return byRoute;
+
+      // 3) ui列に baseline/fast/slow が入ってる変則ケースの保険
+      const ui = normalize(row.ui);
+      if (["baseline","fast","slow"].includes(ui)) return ui;
+
+      return "unknown";
+    }
+
+    // row から uiType を推定
+    function getUiType(row) {
+      // 1) サーバ側が uiType を返してくれるなら最優先
+      const direct = normalize(row.uiType ?? row.ui_type ?? row.ui_variant);
+      if (direct) return direct;
+
+      // 2) row.ui が progress/spinner/text で来るケース
+      const ui = normalize(row.ui);
+      if (["progress","progress-text","spinner","text","none"].includes(ui)) return ui;
+
+      // 3) ルートのクエリから推定
+      const byRoute = inferFromRoutes(row).ui;
+      if (["progress","progress-text","spinner","text","none"].includes(byRoute)) return byRoute;
+
+      return "unknown";
+    }
+
+    function formatDate(ms) {
+      if (!ms) return "";
+      try { return new Date(ms).toLocaleString(); } catch { return ""; }
+    }
+
+    function outcomeBadge(outcome) {
+      const o = normalize(outcome);
+      if (o === "purchase") return `<span class="badge outcome-ok"><span class="badge-dot"></span>購入</span>`;
+      if (o === "leave") return `<span class="badge outcome-ng"><span class="badge-dot"></span>離脱</span>`;
+      return `<span class="badge"><span class="badge-dot"></span>不明</span>`;
+    }
+
+    function expBadge(exp) {
+      const e = normalize(exp);
+      const cls =
+        e === "baseline" ? "exp-baseline" :
+        e === "fast" ? "exp-fast" :
+        e === "slow" ? "exp-slow" :
+        "exp-unknown";
+      const label =
+        e === "baseline" ? "baseline" :
+        e === "fast" ? "fast" :
+        e === "slow" ? "slow" :
+        "unknown";
+      return `<span class="badge ${cls}"><span class="badge-dot"></span>${label}</span>`;
+    }
+
+    function uiBadge(uiType) {
+      const u = normalize(uiType);
+      const cls =
+        u === "progress" ? "ui-progress" :
+        u === "progress-text" ? "ui-progress-text" :
+        u === "spinner" ? "ui-spinner" :
+        u === "text" ? "ui-text" :
+        u === "none" ? "ui-none" :
+        "ui-unknown";
+      const label =
+        u === "progress" ? "progress" :
+        u === "progress-text" ? "progress-text" :
+        u === "spinner" ? "spinner" :
+        u === "text" ? "text" :
+        u === "none" ? "none" :
+        "unknown";
+      return `<span class="badge ${cls}"><span class="badge-dot"></span>${label}</span>`;
+    }
+
+    function buildTabs(containerId, items, getLabel, onClick, isActive) {
+      const el = document.getElementById(containerId);
+      el.innerHTML = "";
+      for (const key of items) {
+        const b = document.createElement("button");
+        b.className = "pill" + (isActive(key) ? " active" : "");
+        b.textContent = getLabel(key);
+        b.addEventListener("click", () => onClick(key));
+        el.appendChild(b);
+      }
+    }
+
+    function applyFilter(rows) {
+      return rows.filter(r => {
+        const exp = getExp(r);
+        const uiType = getUiType(r);
+
+        const okExp = (activeExp === "ALL") ? true : (exp === activeExp);
+        const okUi  = (activeUi  === "ALL") ? true : (uiType === activeUi);
+
+        return okExp && okUi;
+      });
+    }
+
+    function updateCsvLink() {
+      const link = document.getElementById("csvLink");
+      const hint = document.getElementById("csvHint");
+
+      const params = new URLSearchParams();
+      if (activeExp !== "ALL") params.set("exp", activeExp);
+      if (activeUi !== "ALL") params.set("ui", activeUi);
+
+      const qs = params.toString();
+      link.href = "/api/admin/export.csv" + (qs ? `?${qs}` : "");
+      hint.textContent = qs ? `（フィルタ: ${qs}）` : "";
+    }
+
+    function renderTable(rows) {
       const tbody = document.getElementById("tbody");
       tbody.innerHTML = "";
-      for (const r of data) {
+
+      for (const r of rows) {
         const tr = document.createElement("tr");
+
+        const exp = getExp(r);
+        const uiType = getUiType(r);
+
+        const conditionHtml = `
+          <div class="cond-wrap">
+            ${expBadge(exp)}
+            ${uiBadge(uiType)}
+          </div>
+        `;
+
         tr.innerHTML = `
-          <td><code>${r.participant_id}</code></td>
-          <td><code>${r.session_id}</code></td>
-          <td>${r.ui ?? ""}</td>
-          <td>${r.started_at ? new Date(r.started_at).toLocaleString() : ""}</td>
-          <td>${r.purchase_completed ? "✅" : ""}</td>
-          <td>${r.click_count ?? 0}</td>
-          <td>${r.ms_to_purchase ?? ""}</td>
+          <td><code>${r.participant_id ?? ""}</code></td>
+          <td><code>${r.session_id ?? ""}</code></td>
+          <td>${conditionHtml}</td>
+          <td>${formatDate(r.started_at)}</td>
+          <td>${formatDate(r.ended_at)}</td>
+          <td>${r.duration_ms ?? ""}</td>
+          <td>${outcomeBadge(r.outcome)}</td>
+
+          <td>${r.route_count ?? ""}</td>
+          <td>${r.unique_routes ?? ""}</td>
+          <td>${r.product_views ?? ""}</td>
+
+          <td>${r.revisit_count ?? ""}</td>
+          <td>${r.backtrack_count ?? ""}</td>
+          <td>${r.hesitation_score ?? ""}</td>
+
+          <td>${r.path_efficiency ?? ""}</td>
+          <td>${r.is_linear_purchase ? "YES" : "NO"}</td>
+
+          <td>${r.purchase_qty ?? ""}</td>
+          <td>${r.dropout_page_type ?? ""}</td>
+
           <td>${r.first_route ?? ""}</td>
           <td>${r.last_route ?? ""}</td>
           <td><a href="#" data-session="${r.session_id}">open</a></td>
         `;
+
         tr.querySelector("a").addEventListener("click", async (e) => {
           e.preventDefault();
           document.getElementById("q").value = r.session_id;
           await loadEvents();
         });
+
         tbody.appendChild(tr);
       }
+    }
+
+    function rerender() {
+      const filtered = applyFilter(allRows);
+
+      const status = document.getElementById("status");
+      status.textContent = `Rows: ${filtered.length}（全体 ${allRows.length}）`;
+
+      updateCsvLink();
+      renderTable(filtered);
+    }
+
+    async function loadSummary() {
+      const status = document.getElementById("status");
+      status.textContent = "Loading...";
+
+      const res = await fetch("/api/admin/summary2");
+      const data = await res.json();
+
+      allRows = Array.isArray(data) ? data : [];
+      rerender();
     }
 
     async function loadEvents() {
@@ -90,9 +380,37 @@
       document.getElementById("events").textContent = JSON.stringify(data, null, 2);
     }
 
+    function initTabs() {
+      buildTabs(
+        "expTabs",
+        EXP_CANDIDATES,
+        (k) => {
+          if (k === "ALL") return "ALL（全条件）";
+          if (k === "unknown") return "unknown（未判定）";
+          return k;
+        },
+        (k) => { activeExp = k; rerender(); initTabs(); },
+        (k) => k === activeExp
+      );
+
+      buildTabs(
+        "uiTabs",
+        UI_CANDIDATES,
+        (k) => {
+          if (k === "ALL") return "ALL（全UI）";
+          if (k === "none") return "none（UIなし）";
+          if (k === "unknown") return "unknown（未判定）";
+          return k;
+        },
+        (k) => { activeUi = k; rerender(); initTabs(); },
+        (k) => k === activeUi
+      );
+    }
+
     document.getElementById("reload").addEventListener("click", loadSummary);
     document.getElementById("loadEvents").addEventListener("click", loadEvents);
 
+    initTabs();
     loadSummary();
   </script>
 </body>

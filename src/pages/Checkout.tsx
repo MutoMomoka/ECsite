@@ -5,6 +5,8 @@ import { useSearchParams } from 'react-router-dom'
 import { useDelayedNavigate } from '../context/TransitionContext'
 import { useExperimentParams } from '../hooks/useExperimentParams'
 import LoadingUI from '../components/LoadingUI'
+import { useCart } from '../context/CartContext'
+
 
 
 type Step = 'login' | 'detail'
@@ -32,6 +34,9 @@ export default function Checkout() {
   const [searchParams, setSearchParams] = useSearchParams()
   const { expMode, uiType } = useExperimentParams()
 
+  const { cart } = useCart()
+
+
   const delayMs = getDelayMs(expMode, 'purchase')
 
   // ✅ Checkout内の step 切替（login→detail / detail→login）用
@@ -52,9 +57,22 @@ export default function Checkout() {
   const [shipping, setShipping] = useState<'normal' | 'slow' | 'date' | 'express'>('normal')
   const [payment, setPayment] = useState<'credit' | 'cod' | 'conveni'>('credit')
 
-  // ダミーの金額
-  const itemTotal = 3190
-  const shippingFee = 330
+  // ✅ カートと連動した金額
+  const itemTotal = useMemo(() => {
+    return (cart ?? []).reduce((sum, item: any) => {
+        const price = typeof item.price === 'number' ? item.price : 0
+        const qty = typeof item.quantity === 'number' ? item.quantity : 1
+        return sum + price * qty
+    }, 0)
+  }, [cart])
+
+    // 送料（表示文と合わせて：基本330 / 即日配送は+350）
+  const shippingFee = useMemo(() => {
+    const base = 330
+    const expressFee = shipping === 'express' ? 350 : 0
+    return base + expressFee
+  }, [shipping])
+
   const grandTotal = itemTotal + shippingFee
 
   const goStep = (next: Step) => {
